@@ -165,14 +165,11 @@ class ExplodeTool
         }
         L("layers = " + layers.Count.ToString());
 
-        // 5. 中间层钉住，两侧按层号递增位移
-        int mid = layers.Count / 2;
+        // 5. 单向阶梯：第 0 层不动，其余层依次向外递进，保证每一层都离开原位
         int created = 0;
-        for (int li = 0; li < layers.Count; li++)
+        int wanted = layers.Count - 1;
+        for (int li = 1; li < layers.Count; li++)
         {
-            int offset = li - mid;
-            if (offset == 0) continue;
-
             m.ClearSelection2(true);
             SelectData sd = sm.CreateSelectData();
             sd.Mark = 1;                      // 关键：不带 mark=1 的选择集会让 AddExplodeStep2 返回 err=3
@@ -183,26 +180,40 @@ class ExplodeTool
             }
             if (selCount == 0) { L("  layer " + li.ToString() + " 选择失败"); continue; }
 
-            double mag = gap * Math.Abs(offset);
-            bool reverse = offset < 0;
+            double mag = gap * li;
             int err = 0;
-            try
+            IExplodeStep step = null;
+            for (int attempt = 0; attempt < 2 && step == null; attempt++)
             {
-                IExplodeStep step = (IExplodeStep)cfg.AddExplodeStep2(mag, axis, reverse, 0.0, 0, false, false, true, out err);
-                if (step == null) { L("  layer " + li.ToString() + " 失败 err=" + err.ToString()); continue; }
-                created++;
-                L(string.Format("  layer {0,-3} comps={1,-3} shift={2}{3,6:F2}mm", li, selCount, reverse ? "-" : "+", mag * 1000));
+                try
+                {
+                    step = (IExplodeStep)cfg.AddExplodeStep2(mag, axis, false, 0.0, 0, false, false, true, out err);
+                }
+                catch (Exception e) { L("  layer " + li.ToString() + " 异常：" + e.Message); break; }
+                if (step == null)
+                {
+                    L("  layer " + li.ToString() + " 第 " + (attempt + 1).ToString() + " 次失败 err=" + err.ToString());
+                    System.Threading.Thread.Sleep(250);
+                }
             }
-            catch (Exception e) { L("  layer " + li.ToString() + " 异常：" + e.Message); }
+            if (step == null) { L("  layer " + li.ToString() + " 放弃"); continue; }
+
+            created++;
+            L(string.Format("  layer {0,-3} comps={1,-3} shift=+{2,6:F2}mm", li, selCount, mag * 1000));
         }
 
         m.ClearSelection2(true);
-        L("steps created = " + created.ToString() + " / total = " + cfg.GetNumberOfExplodeSteps().ToString());
+        L("steps created = " + created.ToString() + " / " + wanted.ToString() + "  (total steps = " + cfg.GetNumberOfExplodeSteps().ToString() + ")");
 
         // 6. 切到爆炸显示
         try { ad.ShowExploded(true); } catch { }
         try { m.ShowNamedView2("*Isometric", (int)swStandardViews_e.swIsometricView); } catch { }
-        try { m.ViewZoomtofit2(); } catch { }
+        // 视口尺寸在面板/停靠变化后不会一次算准，多试两次让它收敛
+        for (int i = 0; i < 3; i++)
+        {
+            System.Threading.Thread.Sleep(300);
+            try { m.ViewZoomtofit2(); } catch { }
+        }
         L("done");
     }
 }
