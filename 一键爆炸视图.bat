@@ -4,7 +4,7 @@ setlocal
 cd /d "%~dp0"
 
 set GAP=%~1
-if "%GAP%"=="" set GAP=0.05
+if "%GAP%"=="" set GAP=0.08
 
 if not exist "dist\ExplodeTool.exe" (
   echo [x] 没找到 dist\ExplodeTool.exe
@@ -14,7 +14,7 @@ if not exist "dist\ExplodeTool.exe" (
 )
 
 echo.
-echo   间距系数 = %GAP%   ^(0.03 紧凑 / 0.05 默认 / 0.12 很开^)
+echo   间距系数 = %GAP%   ^(0.03 紧凑 / 0.08 默认 / 0.12 很开^)
 echo   正在处理，请稍等十几秒，不要关这个窗口...
 echo.
 

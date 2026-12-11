@@ -14,7 +14,7 @@ class ExplodeTool
     static StreamWriter log;
     static void L(string s) { log.WriteLine(s); log.Flush(); }
 
-    static double GapFactor = 0.05;   // 层间距 = 主轴长度 × 该值
+    static double GapFactor = 0.08;   // 层间距 = 主轴长度 × 该值
 
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
@@ -143,8 +143,8 @@ class ExplodeTool
         if (len[2] > len[axis]) axis = 2;
 
         double axisLen = len[axis];
-        double gap = Math.Max(Math.Min(axisLen * GapFactor, 0.022), 0.0015);
-        double tol = Math.Max(axisLen * 0.045, 0.0012);
+        double gap = Math.Max(Math.Min(axisLen * GapFactor, 0.03), 0.0015);
+        double tol = Math.Max(axisLen * 0.018, 0.0008);   // 越小层数越多、拆得越碎
         L(string.Format("bbox X={0:F1} Y={1:F1} Z={2:F1}mm | axis {3} len={4:F1}mm | gap={5:F2}mm | layerTol={6:F2}mm",
             len[0] * 1000, len[1] * 1000, len[2] * 1000, "XYZ"[axis], axisLen * 1000, gap * 1000, tol * 1000));
 
@@ -165,9 +165,12 @@ class ExplodeTool
         }
         L("layers = " + layers.Count.ToString());
 
-        // 5. 单向阶梯：第 0 层不动，其余层依次向外递进，保证每一层都离开原位
+        // 5. 位移按"实际层厚"累积：保证相邻两层留出间隙，不会因为零件太厚而叠在一起
         int created = 0;
         int wanted = layers.Count - 1;
+        L("step = " + (gap * 1000).ToString("F2") + "mm/层 | 预计展开 " +
+          ((axisLen + gap * (layers.Count - 1)) * 1000).ToString("F1") + "mm");
+
         for (int li = 1; li < layers.Count; li++)
         {
             m.ClearSelection2(true);
@@ -208,12 +211,16 @@ class ExplodeTool
         // 6. 切到爆炸显示
         try { ad.ShowExploded(true); } catch { }
         try { m.ShowNamedView2("*Isometric", (int)swStandardViews_e.swIsometricView); } catch { }
-        // 视口尺寸在面板/停靠变化后不会一次算准，多试两次让它收敛
-        for (int i = 0; i < 3; i++)
-        {
-            System.Threading.Thread.Sleep(300);
-            try { m.ViewZoomtofit2(); } catch { }
-        }
+        // 视口适配：这个进程里 ViewZoomtofit2/RunCommand 都会被忽略，直接模拟用户按 F（缩放到合适大小）
+        var p = System.Diagnostics.Process.GetProcessesByName("SLDWORKS");
+        if (p.Length > 0) SetForegroundWindow(p[0].MainWindowHandle);
+        System.Threading.Thread.Sleep(900);
+        keybd_event(0x46, 0, 0, UIntPtr.Zero);          // 'F'
+        System.Threading.Thread.Sleep(120);
+        keybd_event(0x46, 0, 2, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(700);
+        try { m.ViewZoomtofit2(); } catch { }
+        System.Threading.Thread.Sleep(500);
         L("done");
     }
 }

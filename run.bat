@@ -7,7 +7,7 @@ rem Usage: run.bat [gap-factor]
 rem   0.03 tight / 0.05 default / 0.12 wide
 
 set GAP=%~1
-if "%GAP%"=="" set GAP=0.05
+if "%GAP%"=="" set GAP=0.08
 
 if not exist "dist\ExplodeTool.exe" (
   echo [x] dist\ExplodeTool.exe not found.
