@@ -19,3 +19,6 @@ SolidWorks.Interop.*.dll
 # Windows
 Thumbs.db
 desktop.ini
+
+# 分发包产物（pack.ps1 生成）
+sw-explode-分享版.zip
