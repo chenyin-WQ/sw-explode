@@ -47,7 +47,10 @@ class ExplodeTool
     [STAThread]
     static void Main(string[] args)
     {
-        log = new StreamWriter(@"D:\sw_macro\explode_log.txt", false, Encoding.UTF8);
+        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+        Directory.CreateDirectory(baseDir);
+        string logPath = Path.Combine(baseDir, "explode_log.txt");
+        log = new StreamWriter(logPath, false, Encoding.UTF8);
         try { Run(args); }
         catch (Exception e) { L("FATAL " + e.GetType().Name + " :: " + e.Message); }
         finally { try { log.Close(); } catch { } }
