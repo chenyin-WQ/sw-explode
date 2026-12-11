@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 
-// 用法：ExplodeTool.exe [间距系数 0.02~0.2]
+// 用法：ExplodeTool.exe [间距系数 0.02~0.3]
 // 前置：SOLIDWORKS 已打开装配体，且没有停在爆炸 PropertyManager 里
 class ExplodeTool
 {
@@ -82,7 +82,7 @@ class ExplodeTool
         if (args != null && args.Length > 0)
         {
             double f;
-            if (double.TryParse(args[0], out f) && f > 0.002 && f < 0.6) GapFactor = f;
+            if (double.TryParse(args[0], out f) && f > 0.002 && f < 0.8) GapFactor = f;
         }
         L("doc = " + m.GetTitle() + " | config = " + cfg.Name + " | gap = " + GapFactor.ToString("F3"));
 
@@ -165,13 +165,34 @@ class ExplodeTool
         }
         L("layers = " + layers.Count.ToString());
 
-        // 5. 位移按"实际层厚"累积：保证相邻两层留出间隙，不会因为零件太厚而叠在一起
+        // 5. 两段式：层间按包围盒边界累积位移（保证真的分开），层内多零件再径向散开
         int created = 0;
-        int wanted = layers.Count - 1;
-        L("step = " + (gap * 1000).ToString("F2") + "mm/层 | 预计展开 " +
-          ((axisLen + gap * (layers.Count - 1)) * 1000).ToString("F1") + "mm");
+        double clearance = Math.Max(axisLen * 0.02, 0.002);
 
-        for (int li = 1; li < layers.Count; li++)
+        double[] lmin = new double[layers.Count];
+        double[] lmax = new double[layers.Count];
+        for (int i = 0; i < layers.Count; i++)
+        {
+            lmin[i] = double.MaxValue;
+            lmax[i] = -double.MaxValue;
+            foreach (var it in layers[i])
+            {
+                lmin[i] = Math.Min(lmin[i], it.C[axis] - it.S[axis] / 2);
+                lmax[i] = Math.Max(lmax[i], it.C[axis] + it.S[axis] / 2);
+            }
+        }
+        double[] shift = new double[layers.Count];
+        for (int i = 1; i < layers.Count; i++)
+        {
+            double overlap = lmax[i - 1] - lmin[i];     // > 0 表示这两层原本互相压着
+            double step = Math.Max(clearance, overlap + clearance);
+            if (step > gap * 3) step = gap * 3;         // 防止某一层特别厚把后面的层甩出去
+            shift[i] = shift[i - 1] + step;
+        }
+        L(string.Format("clearance={0:F2}mm | 展开后总长 {1:F1}mm",
+            clearance * 1000, (lmax[layers.Count - 1] - lmin[0] + shift[layers.Count - 1]) * 1000));
+
+        for (int li = 0; li < layers.Count; li++)
         {
             m.ClearSelection2(true);
             SelectData sd = sm.CreateSelectData();
@@ -183,39 +204,93 @@ class ExplodeTool
             }
             if (selCount == 0) { L("  layer " + li.ToString() + " 选择失败"); continue; }
 
-            double mag = gap * li;
-            int err = 0;
-            IExplodeStep step = null;
-            for (int attempt = 0; attempt < 2 && step == null; attempt++)
+            double mag = shift[li];
+            string note = "";
+
+            // 轴向阶梯（第 0 层位移为 0，不必生成步骤）
+            if (li > 0)
             {
-                try
+                int err = 0;
+                IExplodeStep step = null;
+                for (int attempt = 0; attempt < 2 && step == null; attempt++)
                 {
-                    step = (IExplodeStep)cfg.AddExplodeStep2(mag, axis, false, 0.0, 0, false, false, true, out err);
+                    try { step = (IExplodeStep)cfg.AddExplodeStep2(mag, axis, false, 0.0, 0, false, false, true, out err); }
+                    catch (Exception e) { L("  layer " + li.ToString() + " 异常：" + e.Message); break; }
+                    if (step == null) System.Threading.Thread.Sleep(250);
                 }
-                catch (Exception e) { L("  layer " + li.ToString() + " 异常：" + e.Message); break; }
-                if (step == null)
+                if (step != null) { created++; note = string.Format("轴向 +{0:F2}mm", mag * 1000); }
+                else { L("  layer " + li.ToString() + " 轴向失败（跳过）"); }
+            }
+
+            // 同一层里还有多个零件 → 再补一个径向步骤，把它们朝各自径向推开
+            if (selCount > 1)
+            {
+                m.ClearSelection2(true);
+                SelectData sd2 = sm.CreateSelectData();
+                sd2.Mark = 1;
+                int again = 0;
+                foreach (var it in layers[li])
                 {
-                    L("  layer " + li.ToString() + " 第 " + (attempt + 1).ToString() + " 次失败 err=" + err.ToString());
-                    System.Threading.Thread.Sleep(250);
+                    try { if (it.Comp.Select4(true, sd2, false)) again++; } catch { }
+                }
+                if (again > 1)
+                {
+                    int err2 = 0;
+                    IExplodeStep radial = null;
+                    try { radial = (IExplodeStep)cfg.AddRadialExplodeStep(gap * 0.9, 0.0, true, out err2); }
+                    catch (Exception e) { L("  layer " + li.ToString() + " 径向异常：" + e.Message); }
+                    if (radial != null)
+                    {
+                        created++;
+                        note += " + 径向(" + again.ToString() + "件)";
+                    }
+                    else
+                    {
+                        // err=4 InvalidRadialAxis：SW 找不到合适的轴线，退化成逐件沿径向主方向散开
+                        double cy = 0, cz = 0;
+                        foreach (var it in layers[li]) { cy += it.C[1]; cz += it.C[2]; }
+                        cy /= layers[li].Count;
+                        cz /= layers[li].Count;
+                        int okCount = 0;
+                        foreach (var it in layers[li])
+                        {
+                            double dy = it.C[1] - cy, dz = it.C[2] - cz;
+                            int dir = Math.Abs(dy) >= Math.Abs(dz) ? 1 : 2;
+                            bool rev = (dir == 1 ? dy : dz) < 0;
+                            m.ClearSelection2(true);
+                            SelectData sd3 = sm.CreateSelectData();
+                            sd3.Mark = 1;
+                            try
+                            {
+                                if (!it.Comp.Select4(true, sd3, false)) continue;
+                                int e3 = 0;
+                                IExplodeStep st3 = (IExplodeStep)cfg.AddExplodeStep2(
+                                    gap * 0.6, dir, rev, 0.0, 0, false, false, true, out e3);
+                                if (st3 != null) { okCount++; created++; }
+                            }
+                            catch { }
+                        }
+                        if (okCount > 0) note += " + 逐件散开(" + okCount.ToString() + ")";
+                        else L("  layer " + li.ToString() + " 径向失败 err=" + err2.ToString() + "，逐件散开也没成功");
+                    }
                 }
             }
-            if (step == null) { L("  layer " + li.ToString() + " 放弃"); continue; }
 
-            created++;
-            L(string.Format("  layer {0,-3} comps={1,-3} shift=+{2,6:F2}mm", li, selCount, mag * 1000));
+            if (note.Length > 0) L(string.Format("  layer {0,-3} comps={1,-3} {2}", li, selCount, note));
         }
 
         m.ClearSelection2(true);
-        L("steps created = " + created.ToString() + " / " + wanted.ToString() + "  (total steps = " + cfg.GetNumberOfExplodeSteps().ToString() + ")");
+        L("steps created = " + created.ToString() + " (total steps = " + cfg.GetNumberOfExplodeSteps().ToString() + ")");
 
         // 6. 切到爆炸显示
         try { ad.ShowExploded(true); } catch { }
         try { m.ShowNamedView2("*Isometric", (int)swStandardViews_e.swIsometricView); } catch { }
+
         // 视口适配：这个进程里 ViewZoomtofit2/RunCommand 都会被忽略，直接模拟用户按 F（缩放到合适大小）
         var p = System.Diagnostics.Process.GetProcessesByName("SLDWORKS");
         if (p.Length > 0) SetForegroundWindow(p[0].MainWindowHandle);
         System.Threading.Thread.Sleep(900);
-        keybd_event(0x46, 0, 0, UIntPtr.Zero);          // 'F'
+        keybd_event(0x46, 0, 0, UIntPtr.Zero);
         System.Threading.Thread.Sleep(120);
         keybd_event(0x46, 0, 2, UIntPtr.Zero);
         System.Threading.Thread.Sleep(700);
