@@ -18,6 +18,23 @@ class ExplodeTool
 
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    // 抢前台：单纯 SetForegroundWindow 会被前台锁定挡掉，挂到目标线程上才可靠
+    static void ForceForeground(IntPtr h)
+    {
+        try
+        {
+            uint tid = GetWindowThreadProcessId(h, IntPtr.Zero);
+            uint mine = GetCurrentThreadId();
+            AttachThreadInput(mine, tid, true);
+            SetForegroundWindow(h);
+            AttachThreadInput(mine, tid, false);
+        }
+        catch { }
+    }
 
     // 爆炸 PropertyManager 开着时 AddExplodeStep2 会返回 err=5，先发两次 ESC 关掉
     static void CloseExplodePm()
@@ -182,13 +199,9 @@ class ExplodeTool
             }
         }
         double[] shift = new double[layers.Count];
-        for (int i = 1; i < layers.Count; i++)
-        {
-            double overlap = lmax[i - 1] - lmin[i];     // > 0 表示这两层原本互相压着
-            double step = Math.Max(clearance, overlap + clearance);
-            if (step > gap * 3) step = gap * 3;         // 防止某一层特别厚把后面的层甩出去
-            shift[i] = shift[i - 1] + step;
-        }
+        // 统一步长：所有层等距，总展开量由 GapFactor 控制（0.08 ≈ 1.8 倍原长）
+        double stepLen = Math.Max(clearance, axisLen * GapFactor * 10.0 / Math.Max(1, layers.Count - 1));
+        for (int i = 1; i < layers.Count; i++) shift[i] = shift[i - 1] + stepLen;
         L(string.Format("clearance={0:F2}mm | 展开后总长 {1:F1}mm",
             clearance * 1000, (lmax[layers.Count - 1] - lmin[0] + shift[layers.Count - 1]) * 1000));
 
@@ -237,7 +250,7 @@ class ExplodeTool
                 {
                     int err2 = 0;
                     IExplodeStep radial = null;
-                    try { radial = (IExplodeStep)cfg.AddRadialExplodeStep(gap * 0.9, 0.0, true, out err2); }
+                    try { radial = (IExplodeStep)cfg.AddRadialExplodeStep(gap * 0.3, 0.0, true, out err2); }
                     catch (Exception e) { L("  layer " + li.ToString() + " 径向异常：" + e.Message); }
                     if (radial != null)
                     {
@@ -265,7 +278,7 @@ class ExplodeTool
                                 if (!it.Comp.Select4(true, sd3, false)) continue;
                                 int e3 = 0;
                                 IExplodeStep st3 = (IExplodeStep)cfg.AddExplodeStep2(
-                                    gap * 0.6, dir, rev, 0.0, 0, false, false, true, out e3);
+                                    gap * 0.2, dir, rev, 0.0, 0, false, false, true, out e3);
                                 if (st3 != null) { okCount++; created++; }
                             }
                             catch { }
@@ -288,14 +301,17 @@ class ExplodeTool
 
         // 视口适配：这个进程里 ViewZoomtofit2/RunCommand 都会被忽略，直接模拟用户按 F（缩放到合适大小）
         var p = System.Diagnostics.Process.GetProcessesByName("SLDWORKS");
-        if (p.Length > 0) SetForegroundWindow(p[0].MainWindowHandle);
-        System.Threading.Thread.Sleep(900);
-        keybd_event(0x46, 0, 0, UIntPtr.Zero);
-        System.Threading.Thread.Sleep(120);
-        keybd_event(0x46, 0, 2, UIntPtr.Zero);
-        System.Threading.Thread.Sleep(700);
-        try { m.ViewZoomtofit2(); } catch { }
-        System.Threading.Thread.Sleep(500);
+        if (p.Length > 0) ForceForeground(p[0].MainWindowHandle);
+        System.Threading.Thread.Sleep(800);
+        for (int i = 0; i < 3; i++)
+        {
+            keybd_event(0x46, 0, 0, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(100);
+            keybd_event(0x46, 0, 2, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(600);
+            try { m.ViewZoomtofit2(); } catch { }
+            System.Threading.Thread.Sleep(400);
+        }
         L("done");
     }
 }
