@@ -1,17 +1,16 @@
-# 构建产物
+# 鏋勫缓浜х墿
 dist/
 *.exe
 *.pdb
 *.ilk
 
-# SolidWorks 的 interop DLL 不入库（从本机 SW 安装目录取）
+# SolidWorks 鐨?interop DLL 涓嶅叆搴擄紙浠庢湰鏈?SW 瀹夎鐩綍鍙栵級
 SolidWorks.Interop.*.dll
 
-# 运行日志
+# 杩愯鏃ュ織
 *.log
 
-# IDE / 编辑器
-.vs/
+# IDE / 缂栬緫鍣?.vs/
 .vscode/
 *.user
 *.suo
@@ -20,5 +19,5 @@ SolidWorks.Interop.*.dll
 Thumbs.db
 desktop.ini
 
-# �ַ������pack.ps1 ���ɣ�
-sw-explode-������.zip
+# 分发包产物（pack.ps1 生成）
+*.zip
